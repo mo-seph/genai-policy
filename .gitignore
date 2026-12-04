@@ -1,0 +1,8 @@
+# Built by tools/build.py (and by CI for GitHub Pages); never committed
+site/
+
+# Local tooling
+.claude/
+__pycache__/
+*.pyc
+.DS_Store

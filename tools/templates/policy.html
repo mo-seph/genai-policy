@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="$if(lang)$$lang$$else$en-GB$endif$">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>$pagetitle$</title>
+$for(header-includes)$
+$header-includes$
+$endfor$
+</head>
+<body class="policy-page">
+<header class="page-header">
+  <p class="kicker"><a href="../index.html">Policy sets</a>$if(version)$ · version $version$$endif$</p>
+  <h1>$title$</h1>
+$if(description)$
+  <div class="description">$description$</div>
+$endif$
+  <p id="session-info" class="session-info" hidden></p>
+</header>
+<main id="policy">
+$body$
+</main>
+<section id="summary" aria-labelledby="summary-title">
+  <h2 id="summary-title">Your selected positions</h2>
+  <p class="hint">Positions you choose above are collected here. Choices are saved in this browser only.</p>
+  <div id="summary-body"></div>
+  <div class="summary-actions">
+    <button type="button" class="btn" id="copy-btn">Copy as text</button>
+    <button type="button" class="btn ghost" id="print-btn">Print / PDF</button>
+    <button type="button" class="btn ghost" id="reset-btn">Reset all choices</button>
+  </div>
+</section>
+<button type="button" id="progress" hidden></button>
+<footer class="page-footer">
+  <p>$if(has-process)$<a href="process.html">How this set was made</a> · $endif$Built $built$</p>
+</footer>
+<script type="application/json" id="policy-meta">$meta-json$</script>
+$for(include-after)$
+$include-after$
+$endfor$
+</body>
+</html>
