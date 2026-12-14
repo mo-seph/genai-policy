@@ -6,7 +6,7 @@ Thank you for helping. The policy sets are research material: their wording, and
 
 **Suggest something.** Open an issue: a missing concern, a response nobody holds, a citation that is wrong, a better source, a policy that already does what a response describes. You do not need to write the change yourself.
 
-**Edit an existing set.** Open the set's `policy.md` on GitHub, click the pencil icon, make your change and propose it. That opens a pull request. The build checks it automatically and tells you if a citation or heading is wrong.
+**Edit an existing set.** Open the set's `policy.md` on GitHub, click the pencil icon, make your change and propose it. That opens a pull request. The build checks it automatically. If a citation or heading is wrong, it shows a warning on the pull request: look under "Checks", or at the annotations on the changed file.
 
 **Add a new set.** Alternative framings, versions for other disciplines or education levels, and shorter sets for particular groups are all welcome.
 
@@ -32,10 +32,10 @@ If you only need a shorter version of an existing set, add a **view** to its fro
 You need Python 3 and [pandoc](https://pandoc.org/installing.html):
 
 ```bash
-python3 tools/build.py policy-sets/<your-set>
+python3 tools/build.py policy-sets/<your-set> --open
 ```
 
-Then open `site/<your-set>/index.html`. Errors and warnings name the heading, id or citation they concern.
+This builds the set and opens it in your browser, exactly as it will look when published. Warnings are printed in the terminal and name the heading, id or citation they concern. Please fix the ones your change introduced before opening a pull request.
 
 ## Changing the tools
 

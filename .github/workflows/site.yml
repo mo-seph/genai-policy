@@ -1,5 +1,7 @@
-# Builds every policy set. On pull requests this is the check (and the built site is
-# attached to the run as an artifact). On main it also publishes to GitHub Pages.
+# Builds every policy set. Problems are reported as warnings (annotations on the commit or
+# pull request, and the run summary) but never stop the site being published. On pull
+# requests the built site is attached to the run as an artifact; on main it is also
+# published to GitHub Pages.
 # One-off setup: repository Settings -> Pages -> Source: "GitHub Actions".
 name: Build site
 

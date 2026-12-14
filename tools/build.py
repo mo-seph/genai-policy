@@ -2,25 +2,34 @@
 """Build the site from policy-sets/ into site/.
 
     python3 tools/build.py                          # every set -> site/
+    python3 tools/build.py --open                   # ... and open the result in a browser
     python3 tools/build.py policy-sets/_example     # just the named set(s), including _ folders
     python3 tools/build.py --out /some/where        # write somewhere else
+    python3 tools/build.py --strict                 # exit 1 on any warning (default: exit 0)
 
 Each folder in policy-sets/ that holds a policy.md is one policy set. It is built
 with the shared bibliography (policy-sets/references.bib) plus any .bib files in
 its own folder. Folders whose names start with "_" are skipped unless named.
 
+Problems in a set (unknown citations, missing ids, odd headings) are warnings: the
+page is still built, so that something always works. A set is left out only if
+pandoc cannot produce a page from it at all. Under GitHub Actions every problem is
+also reported as an annotation on the commit or pull request, and in the run summary.
+
 Needs pandoc on the PATH (see tools/README.md for the version). Otherwise standard
-library only. Exits non-zero if any set has errors.
+library only.
 """
 
 import argparse
 import datetime
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import webbrowser
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -37,6 +46,14 @@ PROCESS_FILE = "process.md"
 #   -blank_before_header  a heading does not need a blank line before it (otherwise it is
 #                         silently swallowed into the paragraph above)
 FROM = "markdown-auto_identifiers-blank_before_header"
+
+
+def rel(path):
+    """Path relative to the repository root where possible (pandoc runs from there)."""
+    try:
+        return str(Path(path).resolve().relative_to(ROOT))
+    except ValueError:
+        return str(path)
 
 
 # --------------------------------------------------------------------------- #
@@ -66,40 +83,32 @@ def has_link(entry_text):
 
 
 def check_bibs(set_bibs, main):
-    """Check a set's own .bib files against the shared one. Returns (errors, warnings)."""
-    errors, warnings = [], []
+    """Check a set's own .bib files against the shared one. Returns a list of warnings."""
+    warnings = []
     known = dict(main)                      # key -> entry text
     origin = {k: MAIN_BIB.name for k in main}
     for bib in set_bibs:
         entries, dups = bib_entries(bib)
         for key in dups:
-            errors.append(f"{bib.name}: key '{key}' is defined twice")
+            warnings.append(f"{bib.name}: key '{key}' is defined twice")
         for key, body in entries.items():
             if key in known:
                 if known[key] == body:
                     warnings.append(f"{bib.name}: '{key}' repeats an identical entry in {origin[key]}; it can be removed")
                 else:
-                    errors.append(f"{bib.name}: '{key}' is already defined differently in {origin[key]}; "
-                                  f"cite that entry or use a new key")
+                    warnings.append(f"{bib.name}: '{key}' is already defined differently in {origin[key]}; "
+                                    f"only one of them will be used, so cite that entry or use a new key")
                 continue
             if not has_link(body):
                 warnings.append(f"{bib.name}: '{key}' has no doi or url")
             known[key] = body
             origin[key] = bib.name
-    return errors, warnings
+    return warnings
 
 
 # --------------------------------------------------------------------------- #
 #  Pandoc
 # --------------------------------------------------------------------------- #
-
-def rel(path):
-    """Path relative to the repository root where possible (pandoc runs from there)."""
-    try:
-        return str(Path(path).resolve().relative_to(ROOT))
-    except ValueError:
-        return str(path)
-
 
 def pandoc_cmd(pandoc, args):
     return subprocess.run([pandoc, *args], capture_output=True, text=True, cwd=ROOT)
@@ -107,33 +116,31 @@ def pandoc_cmd(pandoc, args):
 
 def read_meta(pandoc, md_path):
     """Front matter of a Markdown file as a dict (values rendered to HTML strings)."""
-    proc = pandoc_cmd(pandoc, [str(md_path), "--from", FROM, "--to", "html5",
+    proc = pandoc_cmd(pandoc, [rel(md_path), "--from", FROM, "--to", "html5",
                                "--template", str(TEMPLATES / "meta.json")])
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.strip())
     return json.loads(proc.stdout or "{}")
 
 
-def sort_messages(stderr):
-    """Split pandoc's stderr into (errors, warnings)."""
-    errors, warnings = [], []
+def collect_warnings(stderr):
+    """Turn pandoc's stderr (including our Lua filter's messages) into readable warnings."""
+    warnings = []
     for line in stderr.splitlines():
         line = line.strip()
         if not line:
             continue
         m = re.search(r"citation (\S+) not found", line)
         if m:
-            errors.append(f"citation '@{m.group(1)}' is not in any bibliography")
-        elif line.startswith("policy: error:"):
-            errors.append(line[len("policy: error:"):].strip())
+            warnings.append(f"citation '@{m.group(1)}' is not in any bibliography "
+                            f"(it shows on the page as '{m.group(1)}?')")
         elif line.startswith("policy: warning:"):
             warnings.append(line[len("policy: warning:"):].strip())
-        elif "error(s) in policy set" in line or line.startswith(("Error running filter", "stack traceback")) \
-                or line.startswith(("[C]", "\t", "...")):
-            continue                     # pandoc's echo of the filter failure; already reported
+        elif "Duplicate identifier" in line:
+            continue                     # already reported by the Lua filter, with a fix
         else:
             warnings.append(line)
-    return errors, warnings
+    return warnings
 
 
 # --------------------------------------------------------------------------- #
@@ -141,16 +148,15 @@ def sort_messages(stderr):
 # --------------------------------------------------------------------------- #
 
 def build_set(set_dir, out_root, pandoc, includes, built, main_bib):
-    report = {"id": set_dir.name, "errors": [], "warnings": [], "meta": {}, "process": False}
+    report = {"id": set_dir.name, "dir": set_dir, "failed": None, "warnings": [],
+              "meta": {}, "process": False}
     policy = set_dir / POLICY_FILE
     if not policy.exists():
-        report["errors"].append(f"no {POLICY_FILE} in {set_dir}")
+        report["failed"] = f"no {POLICY_FILE} in {rel(set_dir)}"
         return report
 
     set_bibs = sorted(set_dir.glob("*.bib"))
-    e, w = check_bibs(set_bibs, main_bib)
-    report["errors"] += e
-    report["warnings"] += w
+    report["warnings"] += check_bibs(set_bibs, main_bib)
     bibs = ([MAIN_BIB] if MAIN_BIB.exists() else []) + set_bibs
     # Relative paths: pandoc copies these into the page metadata, so absolute
     # paths would publish the builder's file system layout.
@@ -159,11 +165,14 @@ def build_set(set_dir, out_root, pandoc, includes, built, main_bib):
     try:
         meta = read_meta(pandoc, policy)
     except (RuntimeError, json.JSONDecodeError) as exc:
-        report["errors"].append(f"could not read front matter: {exc}")
+        report["failed"] = f"pandoc could not read {POLICY_FILE} (often a mistake in the front matter):\n{exc}"
         return report
-    report["meta"] = meta
+    extra = []
     if not meta.get("title"):
-        report["errors"].append("front matter needs a title")
+        report["warnings"].append("front matter has no title; using the folder name")
+        meta["title"] = set_dir.name
+        extra += ["--metadata", f"title={set_dir.name}"]
+    report["meta"] = meta
 
     out_dir = out_root / set_dir.name
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -176,6 +185,7 @@ def build_set(set_dir, out_root, pandoc, includes, built, main_bib):
             "--citeproc", *bib_args,
             "--metadata", "link-citations=true",
             "--metadata", f"setid={set_dir.name}",
+            *extra,
             "--variable", f"built={built}",
             "--include-in-header", str(includes["style"]),
             "--include-after-body", str(includes["app"]),
@@ -183,13 +193,10 @@ def build_set(set_dir, out_root, pandoc, includes, built, main_bib):
     if has_process:
         args += ["--variable", "has-process=true"]
     proc = pandoc_cmd(pandoc, args)
-    e, w = sort_messages(proc.stderr)
-    report["errors"] += e
-    report["warnings"] += w
-    if proc.returncode != 0 and not e:
-        report["errors"].append(f"pandoc failed:\n{proc.stderr.strip()}")
-    if report["errors"]:
-        (out_dir / "index.html").unlink(missing_ok=True)   # never publish a page from a broken set
+    if proc.returncode != 0:
+        report["failed"] = f"pandoc could not build the page:\n{proc.stderr.strip()}"
+        return report
+    report["warnings"] += collect_warnings(proc.stderr)
 
     if has_process:
         args = [rel(set_dir / PROCESS_FILE), "--from", FROM, "--to", "html5", "--standalone",
@@ -197,17 +204,17 @@ def build_set(set_dir, out_root, pandoc, includes, built, main_bib):
                 "--citeproc", *bib_args,
                 "--metadata", "link-citations=true",
                 "--metadata", "reference-section-title=References",
-                "--metadata", f"pagetitle=How this set was made",
-                "--variable", f"settitle={meta.get('title', set_dir.name)}",
+                "--metadata", "pagetitle=How this set was made",
+                "--variable", f"settitle={meta['title']}",
                 "--variable", f"built={built}",
                 "--include-in-header", str(includes["style"]),
                 "--output", str(out_dir / "process.html")]
         proc = pandoc_cmd(pandoc, args)
-        e, w = sort_messages(proc.stderr)
-        report["errors"] += [f"{PROCESS_FILE}: {x}" for x in e]
-        report["warnings"] += [f"{PROCESS_FILE}: {x}" for x in w]
-        if proc.returncode != 0 and not e:
-            report["errors"].append(f"pandoc failed on {PROCESS_FILE}:\n{proc.stderr.strip()}")
+        if proc.returncode != 0:
+            report["warnings"].append(f"{PROCESS_FILE}: pandoc could not build it:\n{proc.stderr.strip()}")
+            report["process"] = False
+        else:
+            report["warnings"] += [f"{PROCESS_FILE}: {w}" for w in collect_warnings(proc.stderr)]
     return report
 
 
@@ -218,7 +225,7 @@ def build_set(set_dir, out_root, pandoc, includes, built, main_bib):
 def index_card(r):
     meta = r["meta"]
     sid = r["id"]
-    bits = [f'<article class="set-card">',
+    bits = ['<article class="set-card">',
             f'  <h2><a href="{sid}/index.html">{meta.get("title", sid)}</a></h2>']
     if meta.get("description"):
         bits.append(f'  <div class="set-description">{meta["description"]}</div>')
@@ -240,7 +247,7 @@ def index_card(r):
 
 
 def write_index(out_root, reports, style_css, built):
-    listed = [r for r in reports if not r["errors"]]
+    listed = [r for r in reports if not r["failed"]]
     sets_html = "\n".join(index_card(r) for r in listed) or "<p>No policy sets have been built.</p>"
     page = (TEMPLATES / "index.html").read_text(encoding="utf-8")
     page = (page.replace("{{STYLE}}", f"<style>\n{style_css}\n</style>")
@@ -248,6 +255,35 @@ def write_index(out_root, reports, style_css, built):
                 .replace("{{BUILT}}", built))
     (out_root / "index.html").write_text(page, encoding="utf-8")
     (out_root / ".nojekyll").write_text("", encoding="utf-8")
+
+
+# --------------------------------------------------------------------------- #
+#  Reporting
+# --------------------------------------------------------------------------- #
+
+def annotate(kind, file, message):
+    """A GitHub Actions annotation: shown on the commit, the pull request and the run."""
+    msg = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    print(f"::{kind} file={file},title=Policy set::{msg}")
+
+
+def step_summary(reports, extra_warnings):
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not path:
+        return
+    lines = ["## Policy set build", ""]
+    for w in extra_warnings:
+        lines.append(f"- ⚠️ {w}")
+    for r in reports:
+        if r["failed"]:
+            lines.append(f"### ❌ {r['id']}: not built")
+            lines += ["", "```", r["failed"], "```", ""]
+            continue
+        state = f"{len(r['warnings'])} warning(s)" if r["warnings"] else "no warnings"
+        lines.append(f"### {'⚠️' if r['warnings'] else '✅'} {r['id']}: built, {state}")
+        lines += [""] + [f"- {w}" for w in r["warnings"]] + [""]
+    with open(path, "a", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
 
 
 # --------------------------------------------------------------------------- #
@@ -265,6 +301,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="Build the policy-set site with pandoc.")
     ap.add_argument("sets", nargs="*", help="set folders to build (default: every set in policy-sets/)")
     ap.add_argument("--out", "-o", default=str(DEFAULT_OUT), help="output folder (default: site/)")
+    ap.add_argument("--open", action="store_true", help="open the result in a web browser")
+    ap.add_argument("--strict", action="store_true", help="exit 1 if there is any warning or a set fails")
     ap.add_argument("--pandoc", default="pandoc", help="pandoc executable")
     args = ap.parse_args(argv)
 
@@ -280,13 +318,11 @@ def main(argv=None):
         shutil.rmtree(out_root)          # full build: start clean
     out_root.mkdir(parents=True, exist_ok=True)
 
-    main_bib, main_dups = ({}, [])
-    status = 0
+    extra_warnings = []
+    main_bib = {}
     if MAIN_BIB.exists():
         main_bib, main_dups = bib_entries(MAIN_BIB)
-        for key in main_dups:
-            print(f"error: {MAIN_BIB.name}: key '{key}' is defined twice", file=sys.stderr)
-            status = 1
+        extra_warnings += [f"{MAIN_BIB.name}: key '{k}' is defined twice" for k in main_dups]
 
     built = datetime.date.today().isoformat()
     style_css = (TEMPLATES / "style.css").read_text(encoding="utf-8")
@@ -302,19 +338,36 @@ def main(argv=None):
 
     write_index(out_root, reports, style_css, built)
 
+    in_actions = os.environ.get("GITHUB_ACTIONS") == "true"
+    for w in extra_warnings:
+        print(f"warning: {w}")
+        if in_actions:
+            annotate("warning", rel(MAIN_BIB), w)
     for r in reports:
-        state = "FAILED" if r["errors"] else "ok"
-        print(f"\n{r['id']}: {state}")
-        for e in r["errors"]:
-            print(f"  error: {e}")
+        file = rel(r["dir"] / POLICY_FILE)
+        if r["failed"]:
+            print(f"\n{r['id']}: NOT BUILT\n  {r['failed']}")
+            if in_actions:
+                annotate("error", file, r["failed"])
+            continue
+        print(f"\n{r['id']}: built" + (f", {len(r['warnings'])} warning(s)" if r["warnings"] else ""))
         for w in r["warnings"]:
             print(f"  warning: {w}")
-        if r["errors"]:
-            status = 1
+            if in_actions:
+                annotate("warning", file, w)
+    if in_actions:
+        step_summary(reports, extra_warnings)
     if not reports:
         print("No policy sets found.")
     print(f"\nSite written to {out_root}")
-    return status
+
+    if args.open:
+        built_sets = [r for r in reports if not r["failed"]]
+        target = out_root / built_sets[0]["id"] / "index.html" if len(built_sets) == 1 else out_root / "index.html"
+        webbrowser.open(target.as_uri())
+
+    problems = any(r["failed"] or r["warnings"] for r in reports) or extra_warnings
+    return 1 if (args.strict and problems) else 0
 
 
 if __name__ == "__main__":

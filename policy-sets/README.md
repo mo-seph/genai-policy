@@ -51,7 +51,7 @@ Evidence and arguments against it [@curtis2025; @dawson2024, p. 1010].
 What putting it into practice involves: policies that already do it, steps, costs.
 ```
 
-### Rules the build enforces
+### Rules
 
 - Put the title in the front matter, not in a `#` heading.
 - Every concern (`###`) and response (`####`) ends with an id: `{#lower-case-words-with-hyphens}`. Ids must be unique within the set.
@@ -60,12 +60,19 @@ What putting it into practice involves: policies that already do it, steps, cost
 - `#####` headings are only `Supporting`, `Dissenting` or `Implementation`. Each is optional, and they can appear in any order.
 - Every citation key must be in `references.bib` or in one of the set's own `.bib` files.
 
-### Things the build warns about
+The build checks all of these, but it does not refuse to build when one is broken. A page that mostly works is more useful than none. It reports a warning and carries on:
 
-- A response label over 60 characters (labels are dropdown options and get cut off on phones).
-- A first paragraph over 80 words.
-- A concern with fewer than 3 or more than 8 responses.
-- A reference with no DOI or URL.
+- A citation it can't find shows on the page as `key?`.
+- A missing or repeated id gets a stand-in, so the dropdown still works. Stand-ins are not stable, so add a real id.
+
+It also warns about:
+
+- a response label over 60 characters (labels are dropdown options and get cut off on phones);
+- a first paragraph over 80 words;
+- a concern with fewer than 3 or more than 8 responses;
+- a reference with no DOI or URL.
+
+A set is left off the site only if pandoc cannot read it at all, which is usually a mistake in the front matter.
 
 ### Views
 

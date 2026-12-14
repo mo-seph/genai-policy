@@ -19,6 +19,6 @@ This file is for AI agents (Claude Code and others) working on this repository o
 
 ## Before you finish
 
-- Run `python3 tools/build.py` and fix every error. Report the warnings that remain rather than silencing them.
+- Run `python3 tools/build.py`. The build always produces pages, so a clean exit proves nothing: read the warnings. Fix those your change introduced, and report any that remain rather than silencing them. Never "fix" an unresolved citation by inventing a reference.
 - If you changed `tools/templates/app.js` or the templates, open the built page in a browser and check that the dropdowns, reference lists and summary still work, with no console errors.
 - Do not push, open a pull request, or change repository settings unless asked to.

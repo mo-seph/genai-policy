@@ -23,7 +23,7 @@ site/                     the built website (generated, not committed)
 
 Each set is ordinary Markdown with [pandoc citations](https://pandoc.org/MANUAL.html#citation-syntax) (`[@key]`). The build turns each set into one self-contained web page: no server, no external scripts or fonts, and it works offline. Concerns become cards with a dropdown of responses. Citations link to a reference list with DOIs. Your choices are saved in your own browser and nowhere else.
 
-On every push to `main`, GitHub Actions builds and checks every set and publishes `site/` to GitHub Pages. Pull requests get the same checks.
+On every push to `main`, GitHub Actions builds every set and publishes `site/` to GitHub Pages. Problems such as a citation that isn't in the bibliography or a heading without an id don't stop the site from being published. They are reported as warnings on the commit or pull request, and listed on the run's summary page. Pull requests get the same checks.
 
 ### Links for workshops
 
@@ -36,16 +36,16 @@ A set's page takes options after `#` in its address, so a link or QR code can se
 
 For example: `https://mo-seph.github.io/genai-policy/<set>/#view=short&ws=DLFT-0312`
 
-## Building it yourself
+## Previewing before you push
 
 You need Python 3 and [pandoc](https://pandoc.org/installing.html) (version in [tools/README.md](tools/README.md)).
 
 ```bash
-python3 tools/build.py                        # every set -> site/
-python3 tools/build.py policy-sets/_example   # one set, e.g. to preview while editing
+python3 tools/build.py --open                         # build every set and open the site
+python3 tools/build.py policy-sets/my-set --open      # just one set, while editing it
 ```
 
-Open `site/index.html` in a browser.
+What you see is exactly what will be published. The pages are self-contained files, so no web server is needed. Warnings are printed in the terminal.
 
 ## More detail
 
