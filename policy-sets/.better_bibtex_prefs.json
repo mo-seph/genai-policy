@@ -1,0 +1,7 @@
+{
+  "override": {
+    "preferences": {
+      "skipFields": "abstract,file,keywords,note"
+    }
+  }
+}
